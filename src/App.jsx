@@ -839,9 +839,12 @@ function ExpenseModal({ item, data, currency, categories, onClose, onSave }) {
     splitType: "equal", customSplits: {}, percentageSplits: {}, date: today(), notes: "",
   };
   const [form, setForm] = useState(initial);
+  const [amountInput, setAmountInput] = useState(item ? fromCents(item.amount) : "");
   const [error, setError] = useState("");
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  const amount = Math.max(0, Math.round(Number(form.amount) || 0));
+  const amount = /^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(amountInput.trim())
+    ? Math.round(Number(amountInput) * 100)
+    : 0;
   const customTotal = form.sharedWith.reduce((sum, id) => sum + (Number(form.customSplits?.[id]) || 0), 0);
   const percentTotal = form.sharedWith.reduce((sum, id) => sum + (Number(form.percentageSplits?.[id]) || 0), 0);
   function togglePerson(id) {
@@ -867,7 +870,7 @@ function ExpenseModal({ item, data, currency, categories, onClose, onSave }) {
   }
   return <Modal title={item ? "Edit expense" : "Add an expense"} description="Keep the whole crew up to date on shared costs." onClose={onClose} wide>
     <form className="space-y-4" onSubmit={submit} noValidate>
-      <div className="grid gap-4 sm:grid-cols-2"><Field label="Expense name"><input autoFocus className={inputClass} value={form.title} onChange={(event) => set("title", event.target.value)} placeholder="e.g. Beach house" maxLength={90} required /></Field><Field label="Amount"><div className="relative"><span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">{currency}</span><input className={`${inputClass} pl-14`} type="number" min="0.01" step="0.01" value={fromCents(form.amount)} onChange={(event) => set("amount", toCents(event.target.value))} required /></div></Field></div>
+      <div className="grid gap-4 sm:grid-cols-2"><Field label="Expense name"><input autoFocus className={inputClass} value={form.title} onChange={(event) => set("title", event.target.value)} placeholder="e.g. Beach house" maxLength={90} required /></Field><Field label="Amount"><div className="relative"><span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400">{currency}</span><input className={`${inputClass} pl-14`} type="text" inputMode="decimal" value={amountInput} onChange={(event) => setAmountInput(event.target.value)} required /></div></Field></div>
       <div className="grid gap-4 sm:grid-cols-2"><Field label="Category"><select className={inputClass} value={form.category} onChange={(event) => set("category", event.target.value)}>{[...new Set([...categories, form.category])].map((category) => <option key={category}>{category}</option>)}</select></Field><Field label="Who paid?"><select className={inputClass} value={form.paidBy} onChange={(event) => set("paidBy", event.target.value)}>{data.participants.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field></div>
       <Field label="Destination (optional)"><select className={inputClass} value={form.destinationId || ""} onChange={(event) => set("destinationId", event.target.value)}><option value="">Not tied to a destination</option>{data.destinations.map((destination) => <option key={destination.id} value={destination.id}>{destination.name}</option>)}</select></Field>
       <Field label="Date"><input className={inputClass} type="date" value={form.date} onChange={(event) => set("date", event.target.value)} required /></Field>
