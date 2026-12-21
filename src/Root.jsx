@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import TripWorkspace from "./App.jsx";
+import ThemeToggle from "./ThemeToggle.jsx";
 import {
   acceptTripInvitation,
   createTrip,
@@ -64,6 +65,7 @@ function Brand({ compact = false }) {
 }
 
 export default function Root() {
+  const [theme, setTheme] = useState(() => localStorage.getItem("roamlet-theme") === "dark" ? "dark" : "light");
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [route, setRoute] = useState("trips");
@@ -80,6 +82,14 @@ export default function Root() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    localStorage.setItem("roamlet-theme", theme);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((current) => current === "dark" ? "light" : "dark");
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -313,10 +323,10 @@ export default function Root() {
     }
   }
 
-  if (!isSupabaseConfigured) return <SetupScreen />;
-  if (authLoading) return <LoadingScreen label="Checking your Roamlet session…" />;
-  if (recoveryMode && session) return <AuthPage initialMode="reset" onDone={() => { setRecoveryMode(false); setRoute("trips"); }} />;
-  if (!session) return <AuthPage onAuthenticated={(nextSession) => setSession(nextSession)} />;
+  if (!isSupabaseConfigured) return <SetupScreen theme={theme} onToggleTheme={toggleTheme} />;
+  if (authLoading) return <LoadingScreen label="Checking your Roamlet session…" theme={theme} onToggleTheme={toggleTheme} />;
+  if (recoveryMode && session) return <AuthPage initialMode="reset" onDone={() => { setRecoveryMode(false); setRoute("trips"); }} theme={theme} onToggleTheme={toggleTheme} />;
+  if (!session) return <AuthPage onAuthenticated={(nextSession) => setSession(nextSession)} theme={theme} onToggleTheme={toggleTheme} />;
 
   if (route === "workspace" && currentTrip && workspace) return <div>
     {error && <Toast message={error} type="error" onClose={() => setError("")} />}
@@ -329,6 +339,8 @@ export default function Root() {
       role={currentTrip.role || "owner"}
       user={session.user}
       profile={profile}
+      theme={theme}
+      onToggleTheme={toggleTheme}
       onBack={() => { setRoute("trips"); reloadTrips(); }}
       onSignOut={handleSignOut}
       onAccount={() => setProfileOpen(true)}
@@ -339,11 +351,13 @@ export default function Root() {
     {profileOpen && <ProfileModal profile={profile} user={session.user} onClose={() => setProfileOpen(false)} onSave={handleProfileSave} />}
   </div>;
 
-  if (route === "profile") return <ProfilePage profile={profile} user={session.user} onBack={() => setRoute("trips")} onSave={handleProfileSave} onSignOut={handleSignOut} />;
+  if (route === "profile") return <ProfilePage profile={profile} user={session.user} theme={theme} onToggleTheme={toggleTheme} onBack={() => setRoute("trips")} onSave={handleProfileSave} onSignOut={handleSignOut} />;
 
   return <MyTripsPage
     user={session.user}
     profile={profile}
+    theme={theme}
+    onToggleTheme={toggleTheme}
     trips={trips}
     invitations={pendingInvitations}
     legacyTrip={legacyTrip}
@@ -368,15 +382,15 @@ export default function Root() {
   />;
 }
 
-function SetupScreen() {
-  return <div className="min-h-screen bg-[#f5f9fa] px-4 py-10"><div className="mx-auto max-w-2xl"><Brand /><Panel><h1 className="text-2xl font-extrabold text-navy">Connect your Supabase project</h1><p className="mt-2 text-sm leading-6 text-slate-600">Roamlet uses Supabase Authentication and PostgreSQL for private, cross-device trip data. Configure the public project URL and publishable key to continue.</p><ol className="mt-5 list-decimal space-y-3 pl-5 text-sm text-slate-700"><li>Copy <code className="rounded bg-slate-100 px-1.5 py-0.5">.env.example</code> to <code className="rounded bg-slate-100 px-1.5 py-0.5">.env.local</code>.</li><li>Set <code className="rounded bg-slate-100 px-1.5 py-0.5">VITE_SUPABASE_URL</code> and <code className="rounded bg-slate-100 px-1.5 py-0.5">VITE_SUPABASE_ANON_KEY</code> using your Supabase project API settings.</li><li>Apply the SQL migration at <code className="rounded bg-slate-100 px-1.5 py-0.5">supabase/migrations/202612210001_initial_schema.sql</code> in the Supabase SQL editor.</li><li>Restart the development server and configure email confirmation and password-reset redirect URLs in Supabase Auth.</li></ol><p className="mt-5 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">Never put a service-role key in the Vite environment or frontend. The browser uses only the publishable/anon key; Row Level Security protects database access.</p></Panel></div></div>;
+function SetupScreen({ theme, onToggleTheme }) {
+  return <div className="relative min-h-screen bg-[#f5f9fa] px-4 py-10"><div className="absolute right-4 top-4 z-10"><ThemeToggle theme={theme} onToggleTheme={onToggleTheme} /></div><div className="mx-auto max-w-2xl"><Brand /><Panel><h1 className="text-2xl font-extrabold text-navy">Connect your Supabase project</h1><p className="mt-2 text-sm leading-6 text-slate-600">Roamlet uses Supabase Authentication and PostgreSQL for private, cross-device trip data. Configure the public project URL and publishable key to continue.</p><ol className="mt-5 list-decimal space-y-3 pl-5 text-sm text-slate-700"><li>Copy <code className="rounded bg-slate-100 px-1.5 py-0.5">.env.example</code> to <code className="rounded bg-slate-100 px-1.5 py-0.5">.env.local</code>.</li><li>Set <code className="rounded bg-slate-100 px-1.5 py-0.5">VITE_SUPABASE_URL</code> and <code className="rounded bg-slate-100 px-1.5 py-0.5">VITE_SUPABASE_ANON_KEY</code> using your Supabase project API settings.</li><li>Apply the SQL migration at <code className="rounded bg-slate-100 px-1.5 py-0.5">supabase/migrations/202612210001_initial_schema.sql</code> in the Supabase SQL editor.</li><li>Restart the development server and configure email confirmation and password-reset redirect URLs in Supabase Auth.</li></ol><p className="mt-5 rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">Never put a service-role key in the Vite environment or frontend. The browser uses only the publishable/anon key; Row Level Security protects database access.</p></Panel></div></div>;
 }
 
-function LoadingScreen({ label }) {
-  return <div className="flex min-h-screen items-center justify-center bg-[#f5f9fa] px-4 text-sm font-semibold text-slate-500"><span className="mr-3 h-5 w-5 animate-spin rounded-full border-2 border-ocean border-t-transparent" />{label}</div>;
+function LoadingScreen({ label, theme, onToggleTheme }) {
+  return <div className="relative flex min-h-screen items-center justify-center bg-[#f5f9fa] px-4 text-sm font-semibold text-slate-500"><div className="absolute right-4 top-4"><ThemeToggle theme={theme} onToggleTheme={onToggleTheme} /></div><span className="mr-3 h-5 w-5 animate-spin rounded-full border-2 border-ocean border-t-transparent" />{label}</div>;
 }
 
-function AuthPage({ initialMode = "login", onAuthenticated, onDone }) {
+function AuthPage({ initialMode = "login", onAuthenticated, onDone, theme, onToggleTheme }) {
   const [mode, setMode] = useState(initialMode);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -446,7 +460,8 @@ function AuthPage({ initialMode = "login", onAuthenticated, onDone }) {
   }
 
   const titles = { login: "Welcome back", signup: "Create your account", forgot: "Reset your password", reset: "Choose a new password" };
-  return <div className="min-h-screen bg-[#f5f9fa] lg:grid lg:grid-cols-2">
+  return <div className="relative min-h-screen bg-[#f5f9fa] lg:grid lg:grid-cols-2">
+    <div className="absolute right-4 top-4 z-20"><ThemeToggle theme={theme} onToggleTheme={onToggleTheme} /></div>
     <div className="relative hidden min-h-screen overflow-hidden bg-gradient-to-br from-[#d6eff2] via-[#f2f7f1] to-[#f4e9d2] p-12 lg:flex lg:flex-col lg:justify-between">
       <Brand />
       <div className="relative z-10 max-w-xl pb-10"><p className="text-xs font-bold uppercase tracking-[0.18em] text-ocean">Make room for the good days</p><h1 className="mt-4 text-5xl font-extrabold leading-tight tracking-tight text-navy">Your next story starts with a trip.</h1><p className="mt-5 max-w-md text-lg leading-8 text-slate-600">Bring the plan, the people, and the shared costs together—wherever the road takes you.</p></div>
@@ -478,7 +493,7 @@ function AuthPage({ initialMode = "login", onAuthenticated, onDone }) {
 
 function MyTripsPage(props) {
   const {
-    user, profile, trips, invitations, legacyTrip, loading, error, notice, onClearError, onClearNotice,
+    user, profile, theme, onToggleTheme, trips, invitations, legacyTrip, loading, error, notice, onClearError, onClearNotice,
     onCreate, onOpen, onEdit, onArchive, onDelete, onProfile, onSignOut, onAcceptInvite, onRefresh,
     onImportLegacy,
     createOpen, onCloseCreate, onCreateSubmit,
@@ -510,7 +525,7 @@ function MyTripsPage(props) {
     }
   }
   return <div className="min-h-screen bg-[#f5f9fa] text-slate-800">
-    <header className="sticky top-0 z-20 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md sm:px-7 lg:px-10"><div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4"><Brand compact /><div className="flex items-center gap-2"><button onClick={onProfile} className="flex h-10 items-center gap-2 rounded-full px-2 text-left hover:bg-slate-50"><span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-sky-100 text-xs font-bold text-ocean">{profile?.avatar_url ? <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" /> : initials(profile?.full_name || user.email)}</span><span className="hidden max-w-40 sm:block"><span className="block truncate text-xs font-bold text-navy">{profile?.full_name || "Your account"}</span><span className="block truncate text-[10px] text-slate-400">{user.email}</span></span></button><Button variant="secondary" className="hidden sm:inline-flex" onClick={onSignOut}>Sign out</Button><Button onClick={onCreate}><span className="text-lg leading-none">+</span><span className="hidden sm:inline">Create new trip</span><span className="sm:hidden">Create</span></Button></div></div></header>
+    <header className="sticky top-0 z-20 border-b border-slate-100 bg-white/95 px-4 py-3 backdrop-blur-md sm:px-7 lg:px-10"><div className="mx-auto flex max-w-[1440px] items-center justify-between gap-4"><Brand compact /><div className="flex items-center gap-2"><ThemeToggle theme={theme} onToggleTheme={onToggleTheme} /><button onClick={onProfile} className="flex h-10 items-center gap-2 rounded-full px-2 text-left hover:bg-slate-50"><span className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-sky-100 text-xs font-bold text-ocean">{profile?.avatar_url ? <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" /> : initials(profile?.full_name || user.email)}</span><span className="hidden max-w-40 sm:block"><span className="block truncate text-xs font-bold text-navy">{profile?.full_name || "Your account"}</span><span className="block truncate text-[10px] text-slate-400">{user.email}</span></span></button><Button variant="secondary" className="hidden sm:inline-flex" onClick={onSignOut}>Sign out</Button><Button onClick={onCreate}><span className="text-lg leading-none">+</span><span className="hidden sm:inline">Create new trip</span><span className="sm:hidden">Create</span></Button></div></div></header>
     <main className="mx-auto max-w-[1440px] px-4 pb-14 pt-7 sm:px-7 sm:pt-9 lg:px-10">
       <div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-ocean">Your travel space</p><h1 className="mt-1 text-3xl font-extrabold tracking-tight text-navy sm:text-4xl">My Trips</h1><p className="mt-2 text-sm text-slate-500">Welcome{profile?.full_name ? `, ${profile.full_name.split(" ")[0]}` : ""}. Your next adventure is taking shape.</p></div><div className="flex gap-2"><Button variant="secondary" className="sm:hidden" onClick={onSignOut}>Sign out</Button><Button onClick={onCreate}>＋ Create new trip</Button></div></div>
       {error && <Toast message={error} type="error" onClose={onClearError} />}
@@ -630,7 +645,7 @@ function CreateTripModal({ user, profile, onClose, onSubmit, busy }) {
   </div></div>;
 }
 
-function ProfilePage({ profile, user, onBack, onSave, onSignOut }) {
+function ProfilePage({ profile, user, theme, onToggleTheme, onBack, onSave, onSignOut }) {
   const [fullName, setFullName] = useState(profile?.full_name || "");
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url || "");
   const [password, setPassword] = useState("");
@@ -651,7 +666,7 @@ function ProfilePage({ profile, user, onBack, onSave, onSignOut }) {
     if (passwordError) setError(passwordError.message);
     else { setPassword(""); setMessage("Password updated."); }
   }
-  return <div className="min-h-screen bg-[#f5f9fa] px-4 py-8 sm:px-8"><div className="mx-auto max-w-3xl"><div className="mb-6 flex items-center justify-between"><Brand compact /><Button variant="secondary" onClick={onBack}>Back to My Trips</Button></div><h1 className="mb-5 text-3xl font-extrabold text-navy">Your account</h1><div className="grid gap-5 md:grid-cols-2"><Panel><h2 className="font-bold text-navy">Profile</h2><form className="mt-4 space-y-4" onSubmit={save}><Field label="Full name"><input className={input} value={fullName} onChange={(event) => setFullName(event.target.value)} required /></Field><Field label="Email address"><input className={`${input} bg-slate-50`} value={user.email || ""} readOnly /></Field><Field label="Profile photo URL (optional)"><input className={input} type="url" value={avatarUrl} onChange={(event) => setAvatarUrl(event.target.value)} /></Field>{avatarUrl && isHttpUrl(avatarUrl) && <img src={avatarUrl} alt="Profile preview" className="h-20 w-20 rounded-full object-cover" />}<p className="text-xs text-slate-500">Account created {profile?.created_at ? formatDate(profile.created_at.slice(0, 10)) : "recently"}.</p><Button>Save profile</Button></form></Panel><Panel><h2 className="font-bold text-navy">Security</h2><form className="mt-4 space-y-4" onSubmit={changePassword}><Field label="New password"><input className={input} type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required /></Field><Button variant="secondary">Change password</Button></form><div className="mt-8 border-t border-slate-100 pt-5"><p className="text-sm text-slate-500">Signed in as {user.email}</p><Button className="mt-3" variant="danger" onClick={onSignOut}>Sign out</Button></div></Panel></div>{message && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p>}{error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}</div></div>;
+  return <div className="min-h-screen bg-[#f5f9fa] px-4 py-8 sm:px-8"><div className="mx-auto max-w-3xl"><div className="mb-6 flex items-center justify-between gap-3"><Brand compact /><div className="flex items-center gap-2"><ThemeToggle theme={theme} onToggleTheme={onToggleTheme} /><Button variant="secondary" onClick={onBack}>Back to My Trips</Button></div></div><h1 className="mb-5 text-3xl font-extrabold text-navy">Your account</h1><div className="grid gap-5 md:grid-cols-2"><Panel><h2 className="font-bold text-navy">Profile</h2><form className="mt-4 space-y-4" onSubmit={save}><Field label="Full name"><input className={input} value={fullName} onChange={(event) => setFullName(event.target.value)} required /></Field><Field label="Email address"><input className={`${input} bg-slate-50`} value={user.email || ""} readOnly /></Field><Field label="Profile photo URL (optional)"><input className={input} type="url" value={avatarUrl} onChange={(event) => setAvatarUrl(event.target.value)} /></Field>{avatarUrl && isHttpUrl(avatarUrl) && <img src={avatarUrl} alt="Profile preview" className="h-20 w-20 rounded-full object-cover" />}<p className="text-xs text-slate-500">Account created {profile?.created_at ? formatDate(profile.created_at.slice(0, 10)) : "recently"}.</p><Button>Save profile</Button></form></Panel><Panel><h2 className="font-bold text-navy">Security</h2><form className="mt-4 space-y-4" onSubmit={changePassword}><Field label="New password"><input className={input} type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={8} required /></Field><Button variant="secondary">Change password</Button></form><div className="mt-8 border-t border-slate-100 pt-5"><p className="text-sm text-slate-500">Signed in as {user.email}</p><Button className="mt-3" variant="danger" onClick={onSignOut}>Sign out</Button></div></Panel></div>{message && <p role="status" className="mt-4 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">{message}</p>}{error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</p>}</div></div>;
 }
 
 function ProfileModal({ profile, user, onClose, onSave }) {

@@ -12,6 +12,7 @@ import {
   getTotals,
 } from "./lib/tracker.js";
 import { saveTripData, subscribeToTripUpdates } from "./lib/cloud.js";
+import ThemeToggle from "./ThemeToggle.jsx";
 
 const NAV_ITEMS = [
   { id: "dashboard", label: "Overview", icon: "home" },
@@ -120,7 +121,7 @@ function Field({ label, children, className = "" }) {
 
 const inputClass = "min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[16px] text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-ocean focus:ring-4 focus:ring-sky-100";
 
-function App({ tripId, initialData, initialPage = "dashboard", role = "owner", user, profile, onBack, onSignOut, onAccount, onManageMembers, onReload }) {
+function App({ tripId, initialData, initialPage = "dashboard", role = "owner", user, profile, theme, onToggleTheme, onBack, onSignOut, onAccount, onManageMembers, onReload }) {
   const [data, setDataUnsafe] = useState(initialData);
   const [page, setPage] = useState(initialPage);
   const [modal, setModal] = useState(null);
@@ -467,6 +468,7 @@ function App({ tripId, initialData, initialPage = "dashboard", role = "owner", u
             <div className="flex items-center gap-2">
               <Button variant="secondary" className="min-h-10 px-3" onClick={leaveTrip}><span className="hidden sm:inline">My trips</span><span className="sm:hidden">Trips</span></Button>
               {role !== "viewer" && <Button className="min-h-10 px-3 sm:px-4" onClick={openNewExpense}><Icon name="plus" size={17} /><span className="hidden sm:inline">Add expense</span><span className="sm:hidden">Add</span></Button>}
+              <ThemeToggle theme={theme} onToggleTheme={onToggleTheme} />
               <button onClick={onAccount} className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-sky-100 text-xs font-bold text-ocean" title="Account">{profile?.avatar_url ? <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" /> : initials(profile?.full_name || user?.email || "U")}</button>
             </div>
           </div>
