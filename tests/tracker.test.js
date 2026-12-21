@@ -10,23 +10,20 @@ import {
   getDestinationSummary,
   getExpenseShares,
   getParticipantSummary,
-  loadTrackerData,
+  readLegacyTripForImport,
 } from "../src/lib/tracker.js";
 
-test("first run starts with an empty trip and editable default categories", () => {
-  const previousStorage = globalThis.localStorage;
-  globalThis.localStorage = { getItem: () => null };
-  try {
-    const { data, error } = loadTrackerData();
-    assert.deepEqual(data, createEmptyData());
-    assert.equal(error, "");
-  } finally {
-    if (previousStorage === undefined) delete globalThis.localStorage;
-    else globalThis.localStorage = previousStorage;
-  }
+test("new cloud trips start empty with editable default categories", () => {
+  const data = createEmptyData();
+  assert.deepEqual(data.participants, []);
+  assert.deepEqual(data.expenses, []);
+  assert.deepEqual(data.payments, []);
+  assert.deepEqual(data.destinations, []);
+  assert.deepEqual(data.expenseCategories, CATEGORIES);
+  assert.deepEqual(data.destinationCategories, DEFAULT_DESTINATION_CATEGORIES);
 });
 
-test("untouched built-in trip migrates to an empty trip when destinations are absent", () => {
+test("legacy sample trip is not offered for cloud import", () => {
   const previousStorage = globalThis.localStorage;
   globalThis.localStorage = {
     getItem: () => JSON.stringify({
@@ -53,9 +50,7 @@ test("untouched built-in trip migrates to an empty trip when destinations are ab
     }),
   };
   try {
-    const { data, error } = loadTrackerData();
-    assert.deepEqual(data, createEmptyData());
-    assert.equal(error, "");
+    assert.equal(readLegacyTripForImport(), null);
   } finally {
     if (previousStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = previousStorage;
@@ -108,7 +103,7 @@ test("destination totals count only linked expenses and preserve independent bud
   assert.deepEqual(getDestinationSummary(data, "missing"), { actual: 0, budget: 0, remaining: 0 });
 });
 
-test("legacy saved trips receive destination and category defaults without losing records", () => {
+test("legacy saved trips are available for explicit cloud import without losing records", () => {
   const previousStorage = globalThis.localStorage;
   globalThis.localStorage = {
     getItem: () => JSON.stringify({
@@ -119,7 +114,7 @@ test("legacy saved trips receive destination and category defaults without losin
     }),
   };
   try {
-    const { data } = loadTrackerData();
+    const data = readLegacyTripForImport();
     assert.equal(data.trip.name, "Saved weekend");
     assert.equal(data.trip.coverPhoto, "");
     assert.equal(data.expenses.length, 1);

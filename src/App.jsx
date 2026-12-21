@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   calculateSettlements,
   CATEGORIES,
@@ -10,25 +10,26 @@ import {
   getExpenseShares,
   getParticipantSummary,
   getTotals,
-  loadTrackerData,
-  STORAGE_KEY,
 } from "./lib/tracker.js";
+import { saveTripData, subscribeToTripUpdates } from "./lib/cloud.js";
 
 const NAV_ITEMS = [
   { id: "dashboard", label: "Overview", icon: "home" },
+  { id: "itinerary", label: "Itinerary", icon: "map" },
+  { id: "destinations", label: "Destinations", icon: "sun" },
   { id: "expenses", label: "Expenses", icon: "receipt" },
   { id: "participants", label: "People", icon: "users" },
   { id: "payments", label: "Payments", icon: "wallet" },
-  { id: "itinerary", label: "Itinerary", icon: "map" },
   { id: "settlements", label: "Settle up", icon: "arrows" },
 ];
 
 const MOBILE_NAV_ITEMS = [
   { id: "dashboard", label: "Home", icon: "home" },
+  { id: "itinerary", label: "Plan", icon: "map" },
+  { id: "destinations", label: "Places", icon: "sun" },
   { id: "expenses", label: "Bills", icon: "receipt" },
   { id: "participants", label: "People", icon: "users" },
   { id: "payments", label: "Pay", icon: "wallet" },
-  { id: "itinerary", label: "Plan", icon: "map" },
   { id: "settlements", label: "Settle", icon: "arrows" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
@@ -119,26 +120,62 @@ function Field({ label, children, className = "" }) {
 
 const inputClass = "min-h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[16px] text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-ocean focus:ring-4 focus:ring-sky-100";
 
-function App() {
-  const [initialLoad] = useState(loadTrackerData);
-  const [data, setData] = useState(initialLoad.data);
-  const [page, setPage] = useState("dashboard");
+function App({ tripId, initialData, initialPage = "dashboard", role = "owner", user, profile, onBack, onSignOut, onAccount, onManageMembers, onReload }) {
+  const [data, setDataUnsafe] = useState(initialData);
+  const [page, setPage] = useState(initialPage);
   const [modal, setModal] = useState(null);
-  const [toast, setToast] = useState(initialLoad.error ? { message: initialLoad.error, type: "error" } : null);
+  const [toast, setToast] = useState(null);
+  const [saveError, setSaveError] = useState("");
   const [filters, setFilters] = useState({ query: "", category: "all", participant: "all", destination: "all", from: "", to: "" });
   const [paymentFilters, setPaymentFilters] = useState({ participant: "all", from: "", to: "" });
-  const [isSaving, setIsSaving] = useState(false);
+  const [saveState, setSaveState] = useState("saved");
+  const saveQueue = useRef(Promise.resolve());
+  const lastSavedData = useRef(initialData);
+  const version = useRef(initialData.trip.updatedAt);
+  const savingNow = useRef(false);
+  const [remoteChange, setRemoteChange] = useState(false);
+
+  function setData(updater) {
+    if (role === "viewer") {
+      notify("This trip is view-only for your account.", "error");
+      return;
+    }
+    setDataUnsafe(updater);
+  }
 
   useEffect(() => {
-    setIsSaving(true);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch {
-      setToast({ message: "Your changes could not be saved in this browser. Check available storage space.", type: "error" });
-    } finally {
-      setIsSaving(false);
-    }
-  }, [data]);
+    if (data === lastSavedData.current) return undefined;
+    lastSavedData.current = data;
+    if (role === "viewer") return undefined;
+    const snapshot = data;
+    setSaveState("saving");
+    const save = saveQueue.current.catch(() => undefined).then(async () => {
+      savingNow.current = true;
+      try {
+        const updatedAt = await saveTripData(tripId, snapshot, version.current);
+        version.current = updatedAt;
+      } finally {
+        savingNow.current = false;
+      }
+    });
+    saveQueue.current = save;
+    save.then(() => {
+      setSaveState("saved");
+      setSaveError("");
+    }).catch((error) => {
+      setSaveState("error");
+      setSaveError(error.message);
+      setToast({ message: `Cloud save failed: ${error.message}`, type: "error" });
+    });
+    return undefined;
+  }, [data, role, tripId]);
+
+  useEffect(() => {
+    if (role === "viewer") return undefined;
+    return subscribeToTripUpdates(tripId, (updatedAt) => {
+      if (!savingNow.current && updatedAt && updatedAt !== version.current) setRemoteChange(true);
+    });
+  }, [role, tripId]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -170,6 +207,24 @@ function App() {
     setToast({ message, type });
   }
 
+  async function leaveTrip() {
+    try {
+      await saveQueue.current;
+      onBack();
+    } catch (error) {
+      notify(`Changes could not be saved. Stay on this trip and retry: ${error.message}`, "error");
+    }
+  }
+
+  async function signOutSafely() {
+    try {
+      await saveQueue.current;
+      onSignOut();
+    } catch (error) {
+      notify(`Changes could not be saved. Stay signed in and retry: ${error.message}`, "error");
+    }
+  }
+
   function saveExpense(expense) {
     const { _isNew, ...savedExpense } = expense;
     setData((current) => ({
@@ -183,6 +238,10 @@ function App() {
   }
 
   function saveParticipant(participant) {
+    if (role !== "owner" && role !== "admin") {
+      notify("Only trip owners and admins can manage participants.", "error");
+      return;
+    }
     const { _isNew, ...savedParticipant } = participant;
     setData((current) => ({
       ...current,
@@ -195,6 +254,10 @@ function App() {
   }
 
   function savePayment(payment) {
+    if (role !== "owner" && role !== "admin") {
+      notify("Only trip owners and admins can manage contributions.", "error");
+      return;
+    }
     const { _isNew, ...savedPayment } = payment;
     setData((current) => ({
       ...current,
@@ -251,12 +314,20 @@ function App() {
   }
 
   function deletePayment(id) {
+    if (role !== "owner" && role !== "admin") {
+      notify("Only trip owners and admins can manage contributions.", "error");
+      return;
+    }
     if (!window.confirm("Delete this payment record? This action cannot be undone.")) return;
     setData((current) => ({ ...current, payments: current.payments.filter((item) => item.id !== id) }));
     notify("Payment record deleted.");
   }
 
   function deleteParticipant(id) {
+    if (role !== "owner" && role !== "admin") {
+      notify("Only trip owners and admins can manage participants.", "error");
+      return;
+    }
     const participant = personById[id];
     if (data.expenses.some((expense) => expense.sharedWith.includes(id) && expense.sharedWith.length === 1)) {
       notify("Update or delete expenses shared only with this person before removing them.", "error");
@@ -289,6 +360,10 @@ function App() {
   }
 
   function markSettlementPaid(instruction) {
+    if (role !== "owner" && role !== "admin") {
+      notify("Only trip owners and admins can record settlements.", "error");
+      return;
+    }
     const from = personById[instruction.from];
     const to = personById[instruction.to];
     if (!from || !to) return;
@@ -332,6 +407,10 @@ function App() {
   }
 
   function clearRecords() {
+    if (role !== "owner" && role !== "admin") {
+      notify("Only trip owners and admins can clear trip activity.", "error");
+      return;
+    }
     if (!window.confirm("Clear all participants, expenses, payments, settlements, and itinerary stops? Your trip settings and categories will stay.")) return;
     setData((current) => ({ ...current, participants: [], expenses: [], payments: [], settlements: [], destinations: [] }));
     notify("Trip records and itinerary cleared. Your trip settings were kept.");
@@ -353,9 +432,9 @@ function App() {
     if (page === "expenses") return <ExpensesPage {...shared} expenseCategories={expenseCategories} expenses={filteredExpenses} filters={filters} setFilters={setFilters} onAdd={openNewExpense} onEdit={(expense) => setModal({ type: "expense", item: expense })} onDelete={deleteExpense} onExport={exportExpenses} />;
     if (page === "participants") return <ParticipantsPage {...shared} onAdd={() => setModal({ type: "participant" })} onEdit={(item) => setModal({ type: "participant", item })} onDelete={deleteParticipant} />;
     if (page === "payments") return <PaymentsPage {...shared} payments={filteredPayments} filters={paymentFilters} setFilters={setPaymentFilters} onAdd={() => data.participants.length ? setModal({ type: "payment" }) : notify("Add a participant before recording a payment.", "error")} onEdit={(item) => setModal({ type: "payment", item })} onDelete={deletePayment} />;
-    if (page === "itinerary") return <ItineraryPage {...shared} onAdd={openNewDestination} onEdit={(item) => setModal({ type: "destination", item })} onDelete={(item) => setModal({ type: "deleteDestination", item })} onMove={reorderDestination} />;
+    if (page === "itinerary" || page === "destinations") return <ItineraryPage {...shared} onAdd={openNewDestination} onEdit={(item) => setModal({ type: "destination", item })} onDelete={(item) => setModal({ type: "deleteDestination", item })} onMove={reorderDestination} />;
     if (page === "settlements") return <SettlementsPage {...shared} planned={plannedSettlements} onMarkPaid={markSettlementPaid} />;
-    if (page === "settings") return <SettingsPage {...shared} onSave={(trip, categories) => { setData((current) => ({ ...current, trip, ...categories })); notify("Trip settings saved."); }} onManageParticipants={() => setPage("participants")} onClear={clearRecords} />;
+    if (page === "settings") return <SettingsPage {...shared} role={role} onSave={(trip, categories) => { if (role !== "owner" && role !== "admin") { notify("Only trip owners and admins can edit trip settings.", "error"); return; } setData((current) => ({ ...current, trip, ...categories })); notify("Trip settings saved."); }} onManageParticipants={() => setPage("participants")} onManageMembers={onManageMembers} onClear={clearRecords} />;
     return <DashboardPage {...shared} onNavigate={setPage} onAdd={openNewExpense} onAddDestination={openNewDestination} onPrint={() => window.print()} />;
   }
 
@@ -369,9 +448,11 @@ function App() {
       <div className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Your trip</div>
       <nav className="space-y-1" aria-label="Main navigation">{NAV_ITEMS.map((item) => <NavLink key={item.id} item={item} active={page === item.id} onClick={() => setPage(item.id)} />)}</nav>
       <div className="mt-auto">
+        <button onClick={leaveTrip} className="mb-4 flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-ocean"><Icon name="chevron" size={18} className="rotate-180" />Back to My Trips</button>
         <button onClick={() => setPage("settings")} className={`mb-4 flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold transition ${page === "settings" ? "bg-sky-50 text-ocean" : "text-slate-500 hover:bg-slate-50"}`}><Icon name="settings" size={19} />Trip settings</button>
+        <button onClick={signOutSafely} className="mb-4 flex min-h-11 w-full items-center gap-3 rounded-xl px-3 text-sm font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-rose-600">Sign out</button>
         <div className="rounded-2xl bg-[#f2f8f8] p-4"><div className="flex items-center gap-2 text-xs font-semibold text-ocean"><Icon name="sparkles" size={15} />TRIP BUDGET</div><div className="mt-3 text-xl font-bold text-navy">{formatMoney(data.trip.budget, currency)}</div><div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white"><div className="h-full rounded-full bg-ocean transition-all" style={{ width: `${Math.min(100, data.trip.budget > 0 ? totals.totalExpenses / data.trip.budget * 100 : 0)}%` }} /></div><div className="mt-2 text-xs text-slate-500">{data.trip.budget > 0 ? `${Math.round(totals.totalExpenses / data.trip.budget * 100)}% used` : "Set a budget"}</div></div>
-        <div className="mt-4 flex items-center gap-2 px-2 text-xs text-slate-400"><span className={`h-2 w-2 rounded-full ${isSaving ? "bg-amber-400" : "bg-emerald-400"}`} />{isSaving ? "Saving changes…" : "Saved on this device"}</div>
+        <div className="mt-4 flex items-center gap-2 px-2 text-xs text-slate-400"><span className={`h-2 w-2 rounded-full ${saveState === "saving" ? "bg-amber-400" : saveState === "error" ? "bg-rose-400" : "bg-emerald-400"}`} />{saveState === "saving" ? "Saving to cloud…" : saveState === "error" ? "Cloud save failed" : role === "viewer" ? "View-only access" : "Saved to cloud"}</div>
       </div>
     </aside>
     <div className="lg:pl-[252px]">
@@ -383,16 +464,24 @@ function App() {
           </div>
           <div className="flex shrink-0 items-center gap-2 sm:gap-4">
             <span className="hidden items-center gap-1.5 text-xs font-medium text-slate-500 md:flex"><Icon name="calendar" size={15} />{data.trip.startDate ? formatDate(data.trip.startDate) : "Dates not set"}</span>
-            <Button className="min-h-10 px-3 sm:px-4" onClick={openNewExpense}><Icon name="plus" size={17} /><span className="hidden sm:inline">Add expense</span><span className="sm:hidden">Add</span></Button>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" className="min-h-10 px-3" onClick={leaveTrip}><span className="hidden sm:inline">My trips</span><span className="sm:hidden">Trips</span></Button>
+              {role !== "viewer" && <Button className="min-h-10 px-3 sm:px-4" onClick={openNewExpense}><Icon name="plus" size={17} /><span className="hidden sm:inline">Add expense</span><span className="sm:hidden">Add</span></Button>}
+              <button onClick={onAccount} className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-sky-100 text-xs font-bold text-ocean" title="Account">{profile?.avatar_url ? <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" /> : initials(profile?.full_name || user?.email || "U")}</button>
+            </div>
           </div>
         </div>
       </header>
       <main className="mx-auto min-h-[calc(100vh-64px)] max-w-[1440px] px-4 pb-28 pt-6 sm:px-7 sm:pt-8 lg:px-9 lg:pb-10">
         <div className="mb-6 flex items-center justify-between"><div><p className="text-xs font-semibold uppercase tracking-[0.14em] text-ocean">{data.trip.destination || "YOUR BEACH TRIP"}</p><h1 className="mt-1 text-2xl font-extrabold tracking-tight text-navy sm:text-[30px]">{pageTitle}</h1></div>{page === "dashboard" && <button className="hidden items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-slate-500 hover:bg-white hover:text-ocean sm:inline-flex" onClick={() => window.print()}><Icon name="print" size={17} />Print summary</button>}</div>
-        {renderPage()}
+        {remoteChange && saveState !== "error" && <div role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-900"><span>This trip was updated by another member.</span><Button variant="secondary" onClick={onReload}>Load latest trip data</Button></div>}
+        {saveState === "error" && <div role="alert" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-100 bg-rose-50 p-4 text-sm text-rose-800"><span>Cloud save failed: {saveError}</span><Button variant="secondary" onClick={onReload}>Reload latest trip data</Button></div>}
+        <fieldset disabled={role === "viewer" || ((role !== "owner" && role !== "admin") && ["participants", "payments", "settlements", "settings"].includes(page))} className="contents min-w-0 border-0 p-0">
+          {renderPage()}
+        </fieldset>
       </main>
     </div>
-    <nav className="fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around border-t border-slate-200/80 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur-lg lg:hidden" aria-label="Mobile navigation">{MOBILE_NAV_ITEMS.map((item) => <button key={item.id} onClick={() => setPage(item.id)} className={`flex min-h-[58px] min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl text-[9px] font-semibold transition ${page === item.id ? "text-ocean" : "text-slate-400"}`} aria-current={page === item.id ? "page" : undefined}><Icon name={item.icon} size={19} /><span className="truncate">{item.label}</span></button>)}</nav>
+    <nav className="fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-start overflow-x-auto border-t border-slate-200/80 bg-white/95 px-1 pb-[env(safe-area-inset-bottom)] pt-1.5 backdrop-blur-lg lg:hidden" aria-label="Mobile navigation">{MOBILE_NAV_ITEMS.map((item) => <button key={item.id} onClick={() => setPage(item.id)} className={`flex min-h-[58px] min-w-[58px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl text-[9px] font-semibold transition ${page === item.id ? "text-ocean" : "text-slate-400"}`} aria-current={page === item.id ? "page" : undefined}><Icon name={item.icon} size={19} /><span className="truncate">{item.label}</span></button>)}</nav>
     {modal?.type === "expense" && <ExpenseModal item={modal.item} data={data} currency={currency} categories={expenseCategories} onClose={() => setModal(null)} onSave={saveExpense} />}
     {modal?.type === "participant" && <ParticipantModal item={modal.item} onClose={() => setModal(null)} onSave={saveParticipant} />}
     {modal?.type === "payment" && <PaymentModal item={modal.item} data={data} currency={currency} onClose={() => setModal(null)} onSave={savePayment} />}
@@ -631,7 +720,7 @@ function CategoryEditor({ label, categories, onChange }) {
   return <div><p className="mb-1.5 text-sm font-semibold text-slate-700">{label}</p><div className="flex flex-wrap gap-2">{categories.map((category) => <span key={category} className="inline-flex items-center gap-1 rounded-full bg-sky-50 py-1 pl-3 pr-1 text-xs font-semibold text-slate-700">{category}<button type="button" className="flex h-7 w-7 items-center justify-center rounded-full text-slate-400 hover:bg-white hover:text-rose-600 disabled:opacity-30" aria-label={`Remove ${category}`} disabled={categories.length <= 1} onClick={() => onChange(categories.filter((item) => item !== category))}><Icon name="close" size={14} /></button></span>)}</div><div className="mt-2 flex gap-2"><input className={inputClass} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={`New ${label.toLowerCase().replace(" categories", "")} category`} maxLength={40} /><Button type="button" variant="secondary" disabled={!draft.trim()} onClick={addCategory}>Add</Button></div></div>;
 }
 
-function SettingsPage({ data, currency, onSave, onManageParticipants, onClear }) {
+function SettingsPage({ data, currency, role, onSave, onManageParticipants, onManageMembers, onClear }) {
   const [trip, setTrip] = useState(data.trip);
   const [expenseCategories, setExpenseCategories] = useState(data.expenseCategories || CATEGORIES);
   const [destinationCategories, setDestinationCategories] = useState(data.destinationCategories || DEFAULT_DESTINATION_CATEGORIES);
@@ -668,7 +757,7 @@ function SettingsPage({ data, currency, onSave, onManageParticipants, onClear })
         <div className="flex justify-end border-t border-slate-100 pt-4"><Button type="submit"><Icon name="check" size={16} />Save trip details</Button></div>
       </form>
     </Panel>
-    <div className="space-y-5"><Panel><div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-ocean"><Icon name="sparkles" /></div><h3 className="mt-4 font-bold text-navy">Your data stays yours</h3><p className="mt-2 text-sm leading-6 text-slate-500">Trip information is stored in this browser on this device. Export your expense list before switching devices.</p><div className="mt-4 rounded-xl bg-slate-50 px-3 py-3 text-xs text-slate-500">No account or server required. Changes save automatically.</div><div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4"><div><p className="text-sm font-bold text-navy">Tripmates</p><p className="mt-0.5 text-xs text-slate-500">{data.participants.length} participant{data.participants.length === 1 ? "" : "s"}</p></div><Button variant="secondary" onClick={onManageParticipants}>Manage people</Button></div></Panel>
+    <div className="space-y-5"><Panel><div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-50 text-ocean"><Icon name="sparkles" /></div><h3 className="mt-4 font-bold text-navy">Your data travels with you</h3><p className="mt-2 text-sm leading-6 text-slate-500">Trip records are stored securely in your Roamlet cloud workspace and available across your devices.</p><div className="mt-4 rounded-xl bg-slate-50 px-3 py-3 text-xs text-slate-500">Access role: {role}. Changes are protected by database permissions.</div>    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4"><div><p className="text-sm font-bold text-navy">Tripmates</p><p className="mt-0.5 text-xs text-slate-500">{data.participants.length} participant{data.participants.length === 1 ? "" : "s"}</p></div><Button variant="secondary" onClick={onManageParticipants}>Manage people</Button><Button variant="secondary" onClick={onManageMembers} disabled={role !== "owner" && role !== "admin"}>Share trip</Button></div></Panel>
       <Panel className="border-rose-100"><h3 className="font-bold text-navy">Clear trip activity</h3><p className="mt-1 text-sm leading-5 text-slate-500">Remove participants, expenses, payments, settlements, and itinerary stops. Trip settings and your custom categories will stay.</p><Button variant="danger" className="mt-4 w-full" onClick={onClear}><Icon name="trash" size={16} />Clear trip activity</Button></Panel>
     </div>
   </div>;

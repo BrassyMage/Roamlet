@@ -1,0 +1,4 @@
+project_id = "roamlet"
+
+[functions.invite-trip-member]
+verify_jwt = true

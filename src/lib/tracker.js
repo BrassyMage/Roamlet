@@ -79,32 +79,29 @@ function isUnmodifiedDemoTrip(data) {
     && (!data.settlements || data.settlements.length === 0);
 }
 
-export function loadTrackerData() {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return { data: createEmptyData(), error: "" };
-    const parsed = JSON.parse(stored);
-    if (!parsed || !parsed.trip || !Array.isArray(parsed.participants) || !Array.isArray(parsed.expenses) || !Array.isArray(parsed.payments)) {
-      return { data: createEmptyData(), error: "Saved trip data was invalid. Started a new trip." };
-    }
-    if (isUnmodifiedDemoTrip(parsed)) return { data: createEmptyData(), error: "" };
-    return {
-      data: {
-        settlements: [],
-        destinations: [],
-        expenseCategories: [...CATEGORIES],
-        destinationCategories: [...DEFAULT_DESTINATION_CATEGORIES],
-        ...parsed,
-        trip: { coverPhoto: "", ...parsed.trip },
-        destinations: Array.isArray(parsed.destinations) ? parsed.destinations : [],
-        expenseCategories: Array.isArray(parsed.expenseCategories) ? parsed.expenseCategories : [...CATEGORIES],
-        destinationCategories: Array.isArray(parsed.destinationCategories) ? parsed.destinationCategories : [...DEFAULT_DESTINATION_CATEGORIES],
-      },
-      error: "",
-    };
-  } catch {
-    return { data: createEmptyData(), error: "Saved trip data could not be read. Started a new trip." };
+export function readLegacyTripForImport() {
+  const stored = globalThis.localStorage?.getItem(STORAGE_KEY);
+  if (!stored) return null;
+  const parsed = JSON.parse(stored);
+  if (!parsed?.trip || !Array.isArray(parsed.participants) || !Array.isArray(parsed.expenses) || !Array.isArray(parsed.payments)) {
+    throw new Error("The previous browser trip data is invalid and cannot be imported.");
   }
+  if (!parsed.trip.name || isUnmodifiedDemoTrip(parsed)) return null;
+  return {
+    settlements: [],
+    destinations: [],
+    expenseCategories: [...CATEGORIES],
+    destinationCategories: [...DEFAULT_DESTINATION_CATEGORIES],
+    ...parsed,
+    trip: { coverPhoto: "", ...parsed.trip },
+    destinations: Array.isArray(parsed.destinations) ? parsed.destinations : [],
+    expenseCategories: Array.isArray(parsed.expenseCategories) ? parsed.expenseCategories : [...CATEGORIES],
+    destinationCategories: Array.isArray(parsed.destinationCategories) ? parsed.destinationCategories : [...DEFAULT_DESTINATION_CATEGORIES],
+  };
+}
+
+export function clearLegacyTripAfterImport() {
+  globalThis.localStorage?.removeItem(STORAGE_KEY);
 }
 
 export function formatMoney(cents, currency = "PHP") {
